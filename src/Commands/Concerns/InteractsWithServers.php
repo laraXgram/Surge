@@ -10,6 +10,15 @@ use LaraGram\Console\Process\Process;
 
 trait InteractsWithServers
 {
+    /** Microseconds between reading the server's output. */
+    protected const OUTPUT_INTERVAL = 10 * 1000;
+
+    /** The longest wait of an idle production server between reads. */
+    protected const IDLE_OUTPUT_INTERVAL = 100 * 1000;
+
+    /** Whether the last read found output. */
+    protected bool $serverWroteOutput = false;
+
     /**
      * Run the given server process.
      *
@@ -34,7 +43,13 @@ trait InteractsWithServers
         try {
             $usleepBetweenIterations = config('surge.usleep_between_writing_server_output') ??
                 $_ENV['LARAGRAM_SURGE_USLEEP_BETWEEN_WRITING_SERVER_OUTPUT'] ??
-                10 * 1000;
+                null;
+
+            // In production nobody watches the output closely: an idle server is
+            // checked ten times a second instead of a hundred, and a busy one
+            // as often as before, so its output never backs up.
+            $adaptive = $usleepBetweenIterations === null && app()->environment('production');
+            $usleepBetweenIterations ??= self::OUTPUT_INTERVAL;
 
             while ($server->isRunning()) {
                 $this->writeServerOutput($server);
@@ -55,6 +70,12 @@ trait InteractsWithServers
                     );
 
                     return 1;
+                }
+
+                if ($adaptive) {
+                    $usleepBetweenIterations = $this->serverWroteOutput
+                        ? self::OUTPUT_INTERVAL
+                        : min($usleepBetweenIterations * 2, self::IDLE_OUTPUT_INTERVAL);
                 }
 
                 usleep($usleepBetweenIterations);
@@ -134,6 +155,8 @@ trait InteractsWithServers
         ];
 
         $server->clearOutput()->clearErrorOutput();
+
+        $this->serverWroteOutput = $output[0] !== '' || $output[1] !== '';
 
         return $output;
     }
