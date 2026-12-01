@@ -6,6 +6,7 @@ use LaraGram\Console\Attribute\AsCommand;
 use LaraGram\Console\Command\SignalableCommandInterface;
 use LaraGram\Surge\Facades\Surge;
 use LaraGram\Surge\PollProcess;
+use LaraGram\Surge\WebsocketProcess;
 
 #[AsCommand(name: 'surge:start')]
 class StartCommand extends Command implements SignalableCommandInterface
@@ -34,7 +35,9 @@ class StartCommand extends Command implements SignalableCommandInterface
                     {--watch : Automatically reload the server when the application is modified}
                     {--poll : Use file system polling while watching in order to watch files over a network}
                     {--log-level= : Log messages at or above the specified log level}
-                    {--polling : Receive bot updates with long polling instead of a webhook}';
+                    {--polling : Receive bot updates with long polling instead of a webhook}
+                    {--websocket : Receive bot updates over a WebSocket subscription of the LaraGram API Server}
+                    {--ws : Same as --websocket}';
 
     /**
      * The command's description.
@@ -52,9 +55,11 @@ class StartCommand extends Command implements SignalableCommandInterface
     {
         $server = $this->option('server') ?: config('surge.server');
 
-        // With the "polling" option set, the service provider registers the poller already.
-        if ($this->option('polling') && ! config('surge.polling')) {
-            Surge::process(PollProcess::class, 'bot-poller', coroutine: false);
+        // The service provider registers the process API_MODE asks for; an option replaces it.
+        if ($this->option('websocket') || $this->option('ws')) {
+            $this->receiveUpdatesWith(WebsocketProcess::class, 'bot-websocket', true);
+        } elseif ($this->option('polling')) {
+            $this->receiveUpdatesWith(PollProcess::class, 'bot-poller', false);
         }
 
         return match ($server) {
@@ -63,6 +68,24 @@ class StartCommand extends Command implements SignalableCommandInterface
             'frankenphp' => $this->startFrankenPhpServer(),
             default => $this->invalidServer($server),
         };
+    }
+
+    /**
+     * Receive bot updates with the given process instead of the one the configuration chose.
+     *
+     * @param  class-string  $handler
+     * @param  string  $name
+     * @param  bool  $coroutine
+     * @return void
+     */
+    protected function receiveUpdatesWith(string $handler, string $name, bool $coroutine)
+    {
+        config(['surge.processes' => array_values(array_filter(
+            (array) config('surge.processes', []),
+            fn ($process) => ! in_array(is_array($process) ? ($process['handler'] ?? null) : $process, [PollProcess::class, WebsocketProcess::class], true),
+        ))]);
+
+        Surge::process($handler, $name, coroutine: $coroutine);
     }
 
     /**

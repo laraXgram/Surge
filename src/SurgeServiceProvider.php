@@ -156,13 +156,22 @@ class SurgeServiceProvider extends ServiceProvider
     }
 
     /**
-     * Register the bot long polling process when polling is enabled.
+     * Register the process that receives bot updates, when they don't come by webhook:
+     * over a WebSocket subscription (API_MODE=websocket) or with long polling.
      *
      * @return void
      */
     protected function registerPollProcess()
     {
-        if ($this->app->runningInConsole() && $this->app['config']->get('surge.polling')) {
+        if (! $this->app->runningInConsole()) {
+            return;
+        }
+
+        $mode = strtolower((string) $this->app['config']->get('bot.api_server.mode', 'webhook'));
+
+        if ($mode === 'websocket') {
+            Facades\Surge::process(WebsocketProcess::class, 'bot-websocket', coroutine: true);
+        } elseif ($mode === 'polling' || $this->app['config']->get('surge.polling')) {
             Facades\Surge::process(PollProcess::class, 'bot-poller', coroutine: false);
         }
     }
